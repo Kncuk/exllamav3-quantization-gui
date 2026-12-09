@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Lightweight Windows 11 GUI wrapper for ExLlamaV3 convert.py quantization workflows." />
   <title>EXL3 Quantizer</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -12,7 +13,7 @@
     <!-- Top Bar -->
     <header class="topbar">
       <div class="topbar-brand">
-        <div class="brand-mark" aria-hidden="true">EXL3</div>
+        <img src="favicon.svg" alt="" width="28" height="28" style="border-radius: 6px; display: block;" />
         <div class="brand-text">
           <h1>EXL3 Quantizer</h1>
           <p class="brand-sub">ExLlamaV3 Conversion Launcher</p>
@@ -52,7 +53,7 @@
               <span class="field-hint">Root folder containing <code>convert.py</code> and <code>.venv</code></span>
             </label>
             <div class="input-row">
-              <input id="exl3Dir" type="text" class="text-input mono" placeholder="e.g. C:\AI\exllamav3" autocomplete="off" spellcheck="false" />
+              <input id="exl3Dir" type="text" class="text-input mono" placeholder="Path to local ExLlamaV3 directory" autocomplete="off" spellcheck="false" />
               <button id="btnBrowseExl3" class="btn btn-secondary" type="button">Browse…</button>
             </div>
             <div id="exl3Validation" class="validation-row" aria-live="polite">
@@ -67,10 +68,22 @@
               <span class="field-hint">Unquantized Hugging Face model folder (<code>config.json</code> + <code>.safetensors</code>)</span>
             </label>
             <div class="input-row">
-              <input id="modelPath" type="text" class="text-input mono" placeholder="e.g. D:\Models\Qwen3.5-35B-A3B" autocomplete="off" spellcheck="false" />
+              <input id="modelPath" type="text" class="text-input mono" placeholder="Path to local model folder" autocomplete="off" spellcheck="false" />
               <button id="btnBrowseModel" class="btn btn-secondary" type="button">Browse…</button>
             </div>
             <div id="modelValidation" class="validation-row" aria-live="polite"></div>
+          </div>
+
+          <!-- Output Location -->
+          <div class="field-group">
+            <label for="outputDir" class="field-label">
+              Output Location
+              <span class="field-hint">Base folder for converted quants (leave empty for <code>&lt;exl3&gt;\quants</code>)</span>
+            </label>
+            <div class="input-row">
+              <input id="outputDir" type="text" class="text-input mono" placeholder="Default: <exl3>\quants" autocomplete="off" spellcheck="false" />
+              <button id="btnBrowseOutput" class="btn btn-secondary" type="button">Browse…</button>
+            </div>
           </div>
 
           <!-- Previous Runs Detection (tmp_work) -->
@@ -371,11 +384,11 @@
                   <label for="val_calData" class="flag-name">Calibration Data</label>
                   <code class="flag-code">-cd</code>
                 </div>
-                <div class="flag-desc">Packed token rows <code>.safetensors</code> (e.g. <code>cal_trace.safetensors</code>); off = bundled corpus mix.</div>
+                <div class="flag-desc">Packed token rows <code>.safetensors</code>; off = bundled corpus mix.</div>
               </div>
               <div class="flag-control-col control-wide">
                 <div class="input-row compact">
-                  <input id="val_calData" type="text" class="text-input mono" placeholder="Path to cal_trace.safetensors" autocomplete="off" spellcheck="false" />
+                  <input id="val_calData" type="text" class="text-input mono" placeholder="Path to calibration .safetensors" autocomplete="off" spellcheck="false" />
                   <button id="btnBrowseCalData" class="btn btn-sm btn-secondary" type="button">Browse…</button>
                 </div>
               </div>

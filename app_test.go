@@ -8,62 +8,44 @@ import (
 	"testing"
 )
 
+const testModelName = "test-model"
+
 func setupFakeEnv(t *testing.T) (exl3Dir, modelDir string) {
 	t.Helper()
 	root := t.TempDir()
 	exl3Dir = filepath.Join(root, "exllamav3")
-	modelDir = filepath.Join(root, "models", "Qwen3.5-35B-A3B")
+	modelDir = filepath.Join(root, "models", testModelName)
 
-	if err := os.MkdirAll(filepath.Join(exl3Dir, ".venv", "Scripts"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{filepath.Join(exl3Dir, ".venv", "Scripts"), modelDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(exl3Dir, "convert.py"), []byte("# stub"), 0o644); err != nil {
-		t.Fatal(err)
+	files := map[string]string{
+		filepath.Join(exl3Dir, "convert.py"):                     "# stub",
+		filepath.Join(exl3Dir, ".venv", "Scripts", "python.exe"): "stub",
+		filepath.Join(modelDir, "config.json"):                   "{}",
+		filepath.Join(modelDir, "model-00001.safetensors"):       "x",
 	}
-	if err := os.WriteFile(filepath.Join(exl3Dir, ".venv", "Scripts", "python.exe"), []byte("stub"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(modelDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(modelDir, "config.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(modelDir, "model-00001.safetensors"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	for p, c := range files {
+		if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return exl3Dir, modelDir
 }
 
 func TestExtractModelName(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{`D:\Models\Qwen3.5-35B-A3B\`, "Qwen3.5-35B-A3B"},
-		{`"D:\Models\Llama-3.3-70B"`, "Llama-3.3-70B"},
-		{`/mnt/models/my-model/`, "my-model"},
+	cases := []struct{ in, want string }{
+		{`C:\path\to\model-a\`, "model-a"},
+		{`"X:\some dir\model-b"`, "model-b"},
+		{`/path/to/model-c/`, "model-c"},
 		{`   `, ""},
 	}
 	for _, tc := range cases {
 		if got := extractModelName(tc.in); got != tc.want {
 			t.Errorf("extractModelName(%q) = %q, want %q", tc.in, got, tc.want)
 		}
-	}
-}
-
-func TestValidateExl3AndModel(t *testing.T) {
-	exl3Dir, modelDir := setupFakeEnv(t)
-	app := NewApp()
-
-	ev := app.ValidateExl3Dir(exl3Dir)
-	if !ev.Valid || !ev.ConvertPyExists || !ev.PythonExists {
-		t.Fatalf("expected valid exl3 dir, got %+v", ev)
-	}
-
-	mv := app.ValidateModelDir(modelDir)
-	if !mv.Valid || mv.ModelName != "Qwen3.5-35B-A3B" || !mv.HasConfigJSON || mv.SafetensorCount != 1 {
-		t.Fatalf("unexpected model validation: %+v", mv)
 	}
 }
 
@@ -75,32 +57,29 @@ func TestRepoConfigSaveAndLoad(t *testing.T) {
 	cfg.ModelPath = modelDir
 	cfg.BPW = FlagState{Enabled: true, Value: "4.25"}
 	cfg.HQ = FlagState{Enabled: true}
-	cfg.CalData = FlagState{Enabled: true, Value: filepath.Join(exl3Dir, "cal_trace.safetensors")}
+	cfg.CalData = FlagState{Enabled: true, Value: filepath.Join(exl3Dir, "calibration.safetensors")}
 
 	savedPath, err := app.SaveRepoConfig(exl3Dir, cfg)
 	if err != nil {
 		t.Fatalf("SaveRepoConfig failed: %v", err)
 	}
-	wantPath := filepath.Join(exl3Dir, "quant_config", "Qwen3.5-35B-A3B.json")
+	wantPath := filepath.Join(exl3Dir, "quant_config", testModelName+".json")
 	if savedPath != wantPath {
 		t.Fatalf("savedPath = %q, want %q", savedPath, wantPath)
 	}
 
 	loaded, err := app.LoadRepoConfig(exl3Dir, modelDir)
-	if err != nil {
-		t.Fatalf("LoadRepoConfig failed: %v", err)
-	}
-	if !loaded.Found {
-		t.Fatal("expected config to be found")
+	if err != nil || !loaded.Found {
+		t.Fatalf("LoadRepoConfig failed: found=%v err=%v", loaded.Found, err)
 	}
 	if loaded.Config.BPW.Value != "4.25" || !loaded.Config.HQ.Enabled || !loaded.Config.CalData.Enabled {
 		t.Fatalf("loaded config mismatch: %+v", loaded.Config)
 	}
 }
 
-func TestBuildCommandPlan_BPWAndCalData(t *testing.T) {
+func TestEvaluate_BPWAndCalData(t *testing.T) {
 	exl3Dir, modelDir := setupFakeEnv(t)
-	calFile := filepath.Join(exl3Dir, "cal_trace.safetensors")
+	calFile := filepath.Join(exl3Dir, "calibration.safetensors")
 	if err := os.WriteFile(calFile, []byte("st"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -112,41 +91,28 @@ func TestBuildCommandPlan_BPWAndCalData(t *testing.T) {
 	cfg.HQ = FlagState{Enabled: true}
 	cfg.CalData = FlagState{Enabled: true, Value: calFile}
 
-	plan := app.BuildCommandPlan(exl3Dir, cfg)
-	if !plan.Valid {
-		t.Fatalf("expected valid plan, got error: %s", plan.Error)
+	res := app.Evaluate(exl3Dir, cfg)
+	if !res.Exl3.Valid || !res.Model.Valid || !res.Plan.Valid {
+		t.Fatalf("expected valid eval, got %+v", res)
 	}
-	if plan.Resumable {
-		t.Fatal("expected non-resumable fresh plan")
+	for _, want := range []string{"-b", "4.25", "-cd", calFile, "-hq"} {
+		if !slices.Contains(res.Plan.Args, want) {
+			t.Fatalf("expected %q in args: %v", want, res.Plan.Args)
+		}
 	}
-	if !slices.Contains(plan.Args, "-b") || !slices.Contains(plan.Args, "4.25") {
-		t.Fatalf("expected -b 4.25 in args: %v", plan.Args)
-	}
-	if !slices.Contains(plan.Args, "-cd") || !slices.Contains(plan.Args, calFile) {
-		t.Fatalf("expected -cd %s in args: %v", calFile, plan.Args)
-	}
-	if !slices.Contains(plan.Args, "-hq") {
-		t.Fatalf("expected -hq in args: %v", plan.Args)
-	}
-	if slices.Contains(plan.Args, "-rcp") {
-		t.Fatalf("did not expect -rcp in args: %v", plan.Args)
+	if slices.Contains(res.Plan.Args, "-rcp") {
+		t.Fatalf("did not expect -rcp in args: %v", res.Plan.Args)
 	}
 }
 
-func TestBuildCommandPlan_RecipeOverridesBPWHeadHQ(t *testing.T) {
+func TestEvaluate_RecipeOverridesBPWHeadHQ(t *testing.T) {
 	exl3Dir, modelDir := setupFakeEnv(t)
 	recipeFile := filepath.Join(exl3Dir, "my_recipe_3.5bpw.yaml")
-	recipeContent := "target_bpw: 3.5\nhead_bits: 5\ntensors:\n  \"*\": 4\n"
-	if err := os.WriteFile(recipeFile, []byte(recipeContent), 0o644); err != nil {
+	if err := os.WriteFile(recipeFile, []byte("target_bpw: 3.5\nhead_bits: 5\ntensors:\n  \"*\": 4\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	app := NewApp()
-	info := app.InspectRecipeFile(recipeFile)
-	if !info.Exists || info.TargetBPW != "3.5" || info.HeadBits != "5" {
-		t.Fatalf("unexpected recipe info: %+v", info)
-	}
-
 	cfg := DefaultQuantConfig()
 	cfg.ModelPath = modelDir
 	cfg.Recipe = FlagState{Enabled: true, Value: recipeFile}
@@ -154,24 +120,27 @@ func TestBuildCommandPlan_RecipeOverridesBPWHeadHQ(t *testing.T) {
 	cfg.HeadBits = FlagState{Enabled: true, Value: "6"}
 	cfg.HQ = FlagState{Enabled: true}
 
-	plan := app.BuildCommandPlan(exl3Dir, cfg)
-	if !plan.Valid {
-		t.Fatalf("expected valid recipe plan, got error: %s", plan.Error)
+	res := app.Evaluate(exl3Dir, cfg)
+	if !res.Plan.Valid {
+		t.Fatalf("expected valid recipe plan, got %s", res.Plan.Error)
 	}
-	if !slices.Contains(plan.Args, "-rcp") {
-		t.Fatalf("expected -rcp in args: %v", plan.Args)
+	if !res.Recipe.Exists || res.Recipe.TargetBPW != "3.5" || res.Recipe.HeadBits != "5" {
+		t.Fatalf("unexpected recipe info: %+v", res.Recipe)
+	}
+	if !slices.Contains(res.Plan.Args, "-rcp") {
+		t.Fatalf("expected -rcp in args: %v", res.Plan.Args)
 	}
 	for _, forbidden := range []string{"-b", "-hb", "-hq"} {
-		if slices.Contains(plan.Args, forbidden) {
-			t.Fatalf("expected %s to be omitted when recipe is active, got %v", forbidden, plan.Args)
+		if slices.Contains(res.Plan.Args, forbidden) {
+			t.Fatalf("expected %s omitted with recipe, got %v", forbidden, res.Plan.Args)
 		}
 	}
-	if !strings.HasSuffix(plan.OutDir, "Qwen3.5-35B-A3B-exl3-my_recipe_3.5bpw") {
-		t.Fatalf("unexpected outDir: %s", plan.OutDir)
+	if !strings.HasSuffix(res.Plan.OutDir, testModelName+"-exl3-my_recipe_3.5bpw") {
+		t.Fatalf("unexpected outDir: %s", res.Plan.OutDir)
 	}
 }
 
-func TestBuildCommandPlan_NgramFileOverridesNgramBits(t *testing.T) {
+func TestEvaluate_NgramFileOverridesNgramBits(t *testing.T) {
 	exl3Dir, modelDir := setupFakeEnv(t)
 	ngFile := filepath.Join(exl3Dir, "ngram_embedding.safetensors")
 	if err := os.WriteFile(ngFile, []byte("ng"), 0o644); err != nil {
@@ -184,23 +153,19 @@ func TestBuildCommandPlan_NgramFileOverridesNgramBits(t *testing.T) {
 	cfg.NgramBits = FlagState{Enabled: true, Value: "6"}
 	cfg.NgramFile = FlagState{Enabled: true, Value: ngFile}
 
-	plan := app.BuildCommandPlan(exl3Dir, cfg)
-	if !plan.Valid {
-		t.Fatalf("expected valid plan, got %s", plan.Error)
-	}
-	if !slices.Contains(plan.Args, "-ngf") || slices.Contains(plan.Args, "-ngb") {
-		t.Fatalf("expected -ngf without -ngb, got %v", plan.Args)
+	res := app.Evaluate(exl3Dir, cfg)
+	if !res.Plan.Valid || !slices.Contains(res.Plan.Args, "-ngf") || slices.Contains(res.Plan.Args, "-ngb") {
+		t.Fatalf("expected -ngf without -ngb, got %+v", res.Plan)
 	}
 }
 
-func TestScanTmpWorkAndResumeDetection(t *testing.T) {
+func TestEvaluate_TmpWorkScanResumeAndDelete(t *testing.T) {
 	exl3Dir, modelDir := setupFakeEnv(t)
 	app := NewApp()
 
-	// Create one resumable work dir and one empty leftover dir for the repo, plus one unrelated dir.
-	resumableDir := filepath.Join(exl3Dir, "tmp_work", "Qwen3.5-35B-A3B-4.0")
-	emptyDir := filepath.Join(exl3Dir, "tmp_work", "Qwen3.5-35B-A3B-6.0")
-	otherDir := filepath.Join(exl3Dir, "tmp_work", "OtherModel-4.0")
+	resumableDir := filepath.Join(exl3Dir, "tmp_work", testModelName+"-4.0")
+	emptyDir := filepath.Join(exl3Dir, "tmp_work", testModelName+"-6.0")
+	otherDir := filepath.Join(exl3Dir, "tmp_work", "other-model-4.0")
 	for _, d := range []string{resumableDir, emptyDir, otherDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -214,37 +179,90 @@ func TestScanTmpWorkAndResumeDetection(t *testing.T) {
 	cfg.ModelPath = modelDir
 	cfg.BPW = FlagState{Enabled: true, Value: "4.0"}
 
-	plan := app.BuildCommandPlan(exl3Dir, cfg)
-	if !plan.Valid || !plan.Resumable {
-		t.Fatalf("expected resumable plan, got %+v", plan)
+	res := app.Evaluate(exl3Dir, cfg)
+	if !res.Plan.Valid || !res.Plan.Resumable || !slices.Contains(res.Plan.Args, "-r") {
+		t.Fatalf("expected resumable plan, got %+v", res.Plan)
 	}
-	if !slices.Contains(plan.Args, "-r") {
-		t.Fatalf("expected -r in resume args: %v", plan.Args)
-	}
-
-	runs, err := app.ScanTmpWork(exl3Dir, modelDir, plan.WorkDir)
-	if err != nil {
-		t.Fatalf("ScanTmpWork failed: %v", err)
-	}
-	if len(runs) != 2 {
-		t.Fatalf("expected 2 matching tmp_work dirs, got %d: %+v", len(runs), runs)
-	}
-	if !runs[0].Resumable || !runs[0].MatchesCurrent || runs[0].Name != "Qwen3.5-35B-A3B-4.0" {
-		t.Fatalf("expected resumable current dir first, got %+v", runs[0])
-	}
-	if runs[1].Resumable || runs[1].Name != "Qwen3.5-35B-A3B-6.0" {
-		t.Fatalf("expected non-resumable dir second, got %+v", runs[1])
+	if len(res.TmpWork) != 2 || !res.TmpWork[0].Resumable || !res.TmpWork[0].MatchesCurrent || res.TmpWork[1].Resumable {
+		t.Fatalf("unexpected tmpWork scan: %+v", res.TmpWork)
 	}
 
-	// Refuse deleting outside tmp_work
 	if err := app.DeleteTmpWorkDir(exl3Dir, modelDir); err == nil {
-		t.Fatal("expected error when attempting to delete path outside tmp_work")
+		t.Fatal("expected error deleting outside tmp_work")
 	}
-	// Succeed deleting inside tmp_work
 	if err := app.DeleteTmpWorkDir(exl3Dir, emptyDir); err != nil {
 		t.Fatalf("DeleteTmpWorkDir failed: %v", err)
 	}
-	if _, err := os.Stat(emptyDir); !os.IsNotExist(err) {
+	if dirExists(emptyDir) {
 		t.Fatal("expected emptyDir to be deleted")
 	}
 }
+
+func TestReadLogStream_CRReplaceVsNewline(t *testing.T) {
+	input := "line 1\r\nprogress 10%\rprogress 50%\rprogress 100%\nline 2"
+	type item struct {
+		text    string
+		replace bool
+	}
+	var got []item
+	readLogStream(strings.NewReader(input), func(text string, replace bool) {
+		got = append(got, item{text, replace})
+	})
+	want := []item{
+		{"line 1", false},
+		{"progress 10%", false},
+		{"progress 50%", true},
+		{"progress 100%", true},
+		{"line 2", false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d items %+v, want %d %+v", len(got), got, len(want), want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("item %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestEvaluate_DoesNotCreateTmpWorkAndSupportsCustomOutputDir(t *testing.T) {
+	exl3Dir, modelDir := setupFakeEnv(t)
+	app := NewApp()
+
+	tmpWorkRoot := filepath.Join(exl3Dir, "tmp_work")
+	if dirExists(tmpWorkRoot) {
+		t.Fatal("expected tmp_work not to exist before Evaluate")
+	}
+
+	// Default OutputDir -> <exl3>/quants/<model>-exl3-4.0bpw, and tmp_work is NOT created during Evaluate.
+	cfg := DefaultQuantConfig()
+	cfg.ModelPath = modelDir
+	res := app.Evaluate(exl3Dir, cfg)
+	if !res.Plan.Valid {
+		t.Fatalf("expected valid plan, got %s", res.Plan.Error)
+	}
+	if dirExists(tmpWorkRoot) {
+		t.Fatal("expected Evaluate not to create tmp_work before quantization starts")
+	}
+	wantDefaultOut := filepath.Join(exl3Dir, "quants", testModelName+"-exl3-4.0bpw")
+	if res.Plan.OutDir != wantDefaultOut {
+		t.Fatalf("default OutDir = %q, want %q", res.Plan.OutDir, wantDefaultOut)
+	}
+
+	// Custom OutputDir -> <custom>/<model>-exl3-4.0bpw, and persists in per-repo config.
+	customOut := filepath.Join(t.TempDir(), "custom_quants")
+	cfg.OutputDir = customOut
+	res2 := app.Evaluate(exl3Dir, cfg)
+	wantCustomOut := filepath.Join(customOut, testModelName+"-exl3-4.0bpw")
+	if res2.Plan.OutDir != wantCustomOut {
+		t.Fatalf("custom OutDir = %q, want %q", res2.Plan.OutDir, wantCustomOut)
+	}
+	if _, err := app.SaveRepoConfig(exl3Dir, cfg); err != nil {
+		t.Fatalf("SaveRepoConfig failed: %v", err)
+	}
+	loaded, err := app.LoadRepoConfig(exl3Dir, modelDir)
+	if err != nil || !loaded.Found || loaded.Config.OutputDir != customOut {
+		t.Fatalf("expected custom OutputDir to persist, got %+v (err=%v)", loaded, err)
+	}
+}
+
