@@ -1,0 +1,14 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "exl3-quantizer",
+  "outputfilename": "exl3-quantizer",
+  "frontend:dir": "frontend",
+  "author": {
+    "name": "exl3-quantizer"
+  },
+  "info": {
+    "productName": "EXL3 Quantizer",
+    "productVersion": "1.0.0",
+    "comments": "Lightweight Windows 11 GUI wrapper for ExLlamaV3 convert.py"
+  }
+}

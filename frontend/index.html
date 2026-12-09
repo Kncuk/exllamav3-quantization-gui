@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Lightweight Windows 11 GUI wrapper for ExLlamaV3 convert.py quantization workflows." />
+  <title>EXL3 Quantizer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark" aria-hidden="true">EXL3</div>
+        <div class="brand-text">
+          <h1>EXL3 Quantizer</h1>
+          <p class="brand-sub">ExLlamaV3 Conversion Launcher</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="runStateIndicator" class="state-chip state-idle" role="status" aria-live="polite">
+          <span class="state-dot"></span>
+          <span id="runStateText">Idle</span>
+          <span id="elapsedTimer" class="elapsed-time" hidden>00:00</span>
+        </div>
+        <button id="btnSaveConfig" class="btn btn-secondary" type="button" title="Save current settings to <exl3>/quant_config/<repo>.json">
+          Save Config
+        </button>
+        <button id="btnResetDefaults" class="btn btn-ghost" type="button" title="Reset all flags to defaults">
+          Reset
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Workspace -->
+    <main class="workspace">
+      <!-- Left Column: Paths + Previous Runs + Flag Controls -->
+      <section class="panel config-panel" aria-label="Configuration">
+        <!-- Paths Section -->
+        <div class="section-block">
+          <div class="section-header">
+            <h2>Paths</h2>
+            <span id="configStatusBadge" class="inline-meta" aria-live="polite"></span>
+          </div>
+
+          <!-- EXL3 Install Path -->
+          <div class="field-group">
+            <label for="exl3Dir" class="field-label">
+              Local ExLlamaV3 Install Directory
+              <span class="field-hint">Root folder containing <code>convert.py</code> and <code>.venv</code></span>
+            </label>
+            <div class="input-row">
+              <input id="exl3Dir" type="text" class="text-input mono" placeholder="e.g. C:\AI\exllamav3" autocomplete="off" spellcheck="false" />
+              <button id="btnBrowseExl3" class="btn btn-secondary" type="button">Browse…</button>
+            </div>
+            <div id="exl3Validation" class="validation-row" aria-live="polite">
+              <span class="check-item check-neutral">Select your ExLlamaV3 folder to validate environment</span>
+            </div>
+          </div>
+
+          <!-- Local Model Repo Path -->
+          <div class="field-group">
+            <label for="modelPath" class="field-label">
+              Local Model Repository Path
+              <span class="field-hint">Unquantized Hugging Face model folder (<code>config.json</code> + <code>.safetensors</code>)</span>
+            </label>
+            <div class="input-row">
+              <input id="modelPath" type="text" class="text-input mono" placeholder="e.g. D:\Models\Qwen3.5-35B-A3B" autocomplete="off" spellcheck="false" />
+              <button id="btnBrowseModel" class="btn btn-secondary" type="button">Browse…</button>
+            </div>
+            <div id="modelValidation" class="validation-row" aria-live="polite"></div>
+          </div>
+
+          <!-- Previous Runs Detection (tmp_work) -->
+          <div id="tmpWorkBanner" class="work-banner" hidden>
+            <div class="work-banner-header">
+              <div class="work-banner-title">
+                <span class="work-icon" aria-hidden="true">↺</span>
+                <span id="tmpWorkHeadline">Previous runs found in tmp_work</span>
+              </div>
+              <button id="btnRefreshWork" class="btn btn-xs btn-ghost" type="button" title="Re-scan tmp_work">Refresh</button>
+            </div>
+            <div id="tmpWorkList" class="work-list"></div>
+          </div>
+        </div>
+
+        <hr class="section-divider" />
+
+        <!-- Flags Section (exact order from quantize.bat) -->
+        <div class="section-block">
+          <div class="section-header">
+            <h2>Quantization Flags</h2>
+            <span class="inline-meta">Ordered to match <code>quantize.bat</code></span>
+          </div>
+
+          <div class="flags-list" id="flagsList">
+            <!-- 1. Recipe (-rcp) -->
+            <div class="flag-row" data-flag="recipe">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -rcp">
+                  <input id="toggle_recipe" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_recipe" class="flag-name">Recipe File</label>
+                  <code class="flag-code">-rcp</code>
+                </div>
+                <div class="flag-desc">Per-tensor bitrate YAML (e.g. from <code>sc_optimize.py</code>). Greys out <code>-b</code>, <code>-hb</code>, and <code>-hq</code>.</div>
+                <div id="recipeParsedNote" class="flag-note" hidden></div>
+              </div>
+              <div class="flag-control-col control-wide">
+                <div class="input-row compact">
+                  <input id="val_recipe" type="text" class="text-input mono" placeholder="Path to recipe.yaml" autocomplete="off" spellcheck="false" />
+                  <button id="btnBrowseRecipe" class="btn btn-sm btn-secondary" type="button">Browse…</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Target BPW (-b) -->
+            <div class="flag-row" data-flag="bpw">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -b">
+                  <input id="toggle_bpw" type="checkbox" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_bpw" class="flag-name">Target BPW</label>
+                  <code class="flag-code">-b</code>
+                  <span id="override_bpw" class="override-tag" hidden>Overridden by -rcp</span>
+                </div>
+                <div class="flag-desc">Target average bits per weight (e.g. <code>4.0</code>, <code>4.25</code>, <code>6.0</code>).</div>
+              </div>
+              <div class="flag-control-col">
+                <input id="val_bpw" type="number" step="0.05" min="1" max="8" value="4.0" class="text-input mono num-input" />
+              </div>
+            </div>
+
+            <!-- 3. Shard Size (-ss) -->
+            <div class="flag-row" data-flag="shardSize">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -ss">
+                  <input id="toggle_shardSize" type="checkbox" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_shardSize" class="flag-name">Output Shard Size</label>
+                  <code class="flag-code">-ss</code>
+                </div>
+                <div class="flag-desc">Shard size in MB (default <code>8192</code>, <code>0</code> to disable sharding).</div>
+              </div>
+              <div class="flag-control-col">
+                <div class="unit-input">
+                  <input id="val_shardSize" type="number" step="512" min="0" value="8192" class="text-input mono num-input" />
+                  <span class="unit-suffix">MB</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4. Head Bits (-hb) -->
+            <div class="flag-row" data-flag="headBits">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -hb">
+                  <input id="toggle_headBits" type="checkbox" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_headBits" class="flag-name">Head Bits</label>
+                  <code class="flag-code">-hb</code>
+                  <span id="override_headBits" class="override-tag" hidden>Uses recipe head_bits</span>
+                </div>
+                <div class="flag-desc">Bits per weight for <code>lm_head</code> output layer (<code>1–8</code>, default <code>6</code>).</div>
+              </div>
+              <div class="flag-control-col">
+                <select id="val_headBits" class="select-input mono">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                  <option value="6" selected>6 (default)</option>
+                  <option value="7">7</option>
+                  <option value="8">8</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 5. MTP Bits (-mb) -->
+            <div class="flag-row" data-flag="mtpBits">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -mb">
+                  <input id="toggle_mtpBits" type="checkbox" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_mtpBits" class="flag-name">MTP Bits</label>
+                  <code class="flag-code">-mb</code>
+                </div>
+                <div class="flag-desc">Multi-token prediction layers (<code>1–8</code> or <code>16</code> unquantized, default <code>4</code>).</div>
+              </div>
+              <div class="flag-control-col">
+                <select id="val_mtpBits" class="select-input mono">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4" selected>4 (default)</option>
+                  <option value="5">5</option>
+                  <option value="6">6</option>
+                  <option value="7">7</option>
+                  <option value="8">8</option>
+                  <option value="16">16 (unquantized)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 6. Vision Bits (-vb) -->
+            <div class="flag-row" data-flag="visionBits">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -vb">
+                  <input id="toggle_visionBits" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_visionBits" class="flag-name">Vision Bits</label>
+                  <code class="flag-code">-vb</code>
+                </div>
+                <div class="flag-desc">Vision tower bitrate (<code>1–8</code> or <code>16</code> unquantized, off = auto).</div>
+              </div>
+              <div class="flag-control-col">
+                <select id="val_visionBits" class="select-input mono">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                  <option value="6" selected>6</option>
+                  <option value="7">7</option>
+                  <option value="8">8</option>
+                  <option value="16">16 (unquantized)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 7. N-gram Bits (-ngb) -->
+            <div class="flag-row" data-flag="ngramBits">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -ngb">
+                  <input id="toggle_ngramBits" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_ngramBits" class="flag-name">N-gram Bits</label>
+                  <code class="flag-code">-ngb</code>
+                  <span id="override_ngramBits" class="override-tag" hidden>Overridden by -ngf</span>
+                </div>
+                <div class="flag-desc">Hashed n-gram embedding table bitrate (<code>1–8</code>, off = nearest int to <code>-b</code>).</div>
+              </div>
+              <div class="flag-control-col">
+                <select id="val_ngramBits" class="select-input mono">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4" selected>4</option>
+                  <option value="5">5</option>
+                  <option value="6">6</option>
+                  <option value="7">7</option>
+                  <option value="8">8</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 8. N-gram File (-ngf) -->
+            <div class="flag-row" data-flag="ngramFile">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -ngf">
+                  <input id="toggle_ngramFile" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_ngramFile" class="flag-name">Pre-quantized N-gram File</label>
+                  <code class="flag-code">-ngf</code>
+                </div>
+                <div class="flag-desc">Copy an existing <code>ngram_embedding.safetensors</code> instead of re-quantizing. Overrides <code>-ngb</code>.</div>
+              </div>
+              <div class="flag-control-col control-wide">
+                <div class="input-row compact">
+                  <input id="val_ngramFile" type="text" class="text-input mono" placeholder="Path to ngram_embedding.safetensors" autocomplete="off" spellcheck="false" />
+                  <button id="btnBrowseNgram" class="btn btn-sm btn-secondary" type="button">Browse…</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 9. Embed Bits (-eb) -->
+            <div class="flag-row" data-flag="embedBits">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -eb">
+                  <input id="toggle_embedBits" type="checkbox" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_embedBits" class="flag-name">Embedding Bits</label>
+                  <code class="flag-code">-eb</code>
+                </div>
+                <div class="flag-desc">Token embedding table precision (<code>1–8</code> or <code>16</code> unquantized, default <code>16</code>).</div>
+              </div>
+              <div class="flag-control-col">
+                <select id="val_embedBits" class="select-input mono">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                  <option value="6">6</option>
+                  <option value="7">7</option>
+                  <option value="8">8</option>
+                  <option value="16" selected>16 (default)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 10. HQ Mode (-hq) -->
+            <div class="flag-row" data-flag="hq">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -hq">
+                  <input id="toggle_hq" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="toggle_hq" class="flag-name">HQ Mode</label>
+                  <code class="flag-code">-hq</code>
+                  <span id="override_hq" class="override-tag" hidden>Overridden by -rcp</span>
+                </div>
+                <div class="flag-desc">Promote select layers (attention, shared experts) to higher bitrate.</div>
+              </div>
+              <div class="flag-control-col">
+                <span id="hqStateLabel" class="muted-label">Disabled</span>
+              </div>
+            </div>
+
+            <!-- 11. Calibration Data (-cd) -->
+            <div class="flag-row" data-flag="calData">
+              <div class="flag-toggle-col">
+                <label class="switch" title="Toggle -cd">
+                  <input id="toggle_calData" type="checkbox" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="flag-meta-col">
+                <div class="flag-title-line">
+                  <label for="val_calData" class="flag-name">Calibration Data</label>
+                  <code class="flag-code">-cd</code>
+                </div>
+                <div class="flag-desc">Packed token rows <code>.safetensors</code> (e.g. <code>cal_trace.safetensors</code>); off = bundled corpus mix.</div>
+              </div>
+              <div class="flag-control-col control-wide">
+                <div class="input-row compact">
+                  <input id="val_calData" type="text" class="text-input mono" placeholder="Path to cal_trace.safetensors" autocomplete="off" spellcheck="false" />
+                  <button id="btnBrowseCalData" class="btn btn-sm btn-secondary" type="button">Browse…</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Execution Plan + Live Console -->
+      <aside class="panel runtime-panel" aria-label="Execution and Console">
+        <div class="section-block">
+          <div class="section-header">
+            <h2>Execution Plan</h2>
+            <span id="resumeModeBadge" class="resume-pill" hidden>Resumable job detected</span>
+          </div>
+
+          <div class="kv-grid">
+            <div class="kv-label">Output Dir</div>
+            <div class="kv-value-row">
+              <code id="previewOutDir" class="kv-path">—</code>
+              <button id="btnOpenOutDir" class="btn btn-xs btn-ghost" type="button" disabled title="Open output folder in Explorer">Open</button>
+            </div>
+
+            <div class="kv-label">Work Dir</div>
+            <div class="kv-value-row">
+              <code id="previewWorkDir" class="kv-path">—</code>
+              <button id="btnCleanWorkDir" class="btn btn-xs btn-danger-ghost" type="button" hidden title="Delete this tmp_work folder to start fresh">Clean</button>
+            </div>
+
+            <div class="kv-label">Config File</div>
+            <div class="kv-value-row">
+              <code id="previewConfigPath" class="kv-path">—</code>
+            </div>
+          </div>
+
+          <div class="cmd-box">
+            <div class="cmd-box-header">
+              <span>Command Preview</span>
+              <button id="btnCopyCmd" class="btn btn-xs btn-ghost" type="button">Copy</button>
+            </div>
+            <pre id="commandPreview" class="cmd-code">Select an ExLlamaV3 directory and local model path…</pre>
+          </div>
+
+          <div id="validationWarning" class="inline-alert" hidden role="alert"></div>
+
+          <div class="action-bar">
+            <button id="btnStart" class="btn btn-primary btn-run" type="button">
+              Start Quantization
+            </button>
+            <button id="btnStop" class="btn btn-danger" type="button" hidden>
+              Stop Process
+            </button>
+          </div>
+        </div>
+
+        <hr class="section-divider" />
+
+        <!-- Live Console -->
+        <div class="console-section">
+          <div class="section-header">
+            <h2>Output Log</h2>
+            <div class="console-controls">
+              <label class="checkbox-inline">
+                <input id="chkAutoScroll" type="checkbox" checked />
+                <span>Auto-scroll</span>
+              </label>
+              <button id="btnCopyLog" class="btn btn-xs btn-ghost" type="button">Copy</button>
+              <button id="btnClearLog" class="btn btn-xs btn-ghost" type="button">Clear</button>
+            </div>
+          </div>
+          <div id="consoleOutput" class="console-body" role="log" aria-live="off">
+            <div class="log-line log-dim">Ready. Configure paths and flags, then click Start Quantization.</div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
